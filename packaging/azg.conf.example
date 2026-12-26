@@ -1,0 +1,12 @@
+# AZG configuration example -> /etc/azg/azg.conf
+passwd_path = /etc/passwd
+sessions_dirs = /usr/local/share/wayland-sessions:/usr/share/wayland-sessions
+include_azrnos_session = true
+azrnos_session_name = AZRNOS Desktop
+azrnos_session_exec = azc --session
+# default_user =
+min_uid = 1000
+use_layer_shell = true
+backoff_base_ms = 1000
+backoff_max_ms = 30000
+language = en

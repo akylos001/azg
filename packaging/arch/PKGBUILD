@@ -1,0 +1,33 @@
+# Maintainer: Akylos
+pkgname=azg
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="AZRNOS Greeter - low-privilege Wayland login client for greetd"
+arch=('x86_64' 'aarch64')
+license=('custom')
+depends=('wayland' 'libxkbcommon' 'freetype2' 'fontconfig' 'dbus' 'greetd')
+optdepends=('cage: kiosk compositor for running the greeter'
+            'weston: reference compositor for running the greeter')
+makedepends=('zig>=0.17.1' 'wayland-protocols')
+# Build from a local checkout: place this PKGBUILD in packaging/arch of the azg repo.
+# For a release tarball, set source=("azg-$pkgver.tar.gz") accordingly.
+_repo_root="$startdir/../.."
+
+build() {
+    cd "$_repo_root"
+    export ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache"
+    zig build -Doptimize=ReleaseSafe --prefix "$srcdir/install"
+}
+
+check() {
+    cd "$_repo_root"
+    export ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache"
+    zig build test
+}
+
+package() {
+    cd "$_repo_root"
+    install -Dm755 "$srcdir/install/bin/azg" "$pkgdir/usr/bin/azg"
+    install -Dm644 packaging/azg.conf.example "$pkgdir/etc/azg/azg.conf"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/azg/README.md"
+}
