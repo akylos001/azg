@@ -26,13 +26,13 @@ pub const Rect = struct {
     }
 };
 
-fn blend(dst: Color, src: Color, alpha: u32) Color {
+inline fn blend(dst: Color, src: Color, alpha: u32) Color {
     if (alpha >= 255) return src;
     if (alpha == 0) return dst;
     const ia = 255 - alpha;
-    const r = (((src >> 16) & 0xff) * alpha + ((dst >> 16) & 0xff) * ia) / 255;
-    const g = (((src >> 8) & 0xff) * alpha + ((dst >> 8) & 0xff) * ia) / 255;
-    const b = ((src & 0xff) * alpha + (dst & 0xff) * ia) / 255;
+    const r = ((((src >> 16) & 0xff) * alpha + ((dst >> 16) & 0xff) * ia + 128) * 257) >> 16;
+    const g = ((((src >> 8) & 0xff) * alpha + ((dst >> 8) & 0xff) * ia + 128) * 257) >> 16;
+    const b = (((src & 0xff) * alpha + (dst & 0xff) * ia + 128) * 257) >> 16;
     return (r << 16) | (g << 8) | b;
 }
 
@@ -75,13 +75,27 @@ pub const Canvas = struct {
         const y0 = @max(r.y, 0);
         const x1 = @min(r.x + r.w, self.width);
         const y1 = @min(r.y + r.h, self.height);
+        if (x0 >= x1 or y0 >= y1) return;
+        const span: usize = @intCast(x1 - x0);
         var y = y0;
         while (y < y1) : (y += 1) {
-            var x = x0;
-            while (x < x1) : (x += 1) {
-                self.pixels[@intCast(y * self.stride + x)] = color;
-            }
+            const off: usize = @intCast(y * self.stride + x0);
+            @memset(self.pixels[off..][0..span], color);
         }
+    }
+
+    fn blendSpan(self: *Canvas, x_start: i32, x_end: i32, y: i32, color: Color, alpha: u32) void {
+        if (y < 0 or y >= self.height or alpha == 0) return;
+        const x0 = @max(x_start, 0);
+        const x1 = @min(x_end, self.width);
+        if (x0 >= x1) return;
+        const row_off: usize = @intCast(y * self.stride);
+        if (alpha >= 255) {
+            @memset(self.pixels[row_off + @as(usize, @intCast(x0)) .. row_off + @as(usize, @intCast(x1))], color);
+            return;
+        }
+        const slice = self.pixels[row_off + @as(usize, @intCast(x0)) .. row_off + @as(usize, @intCast(x1))];
+        for (slice) |*px| px.* = blend(px.*, color, alpha);
     }
 
     /// Filled rounded rectangle (corner radius clamped to half the smaller side).
@@ -107,58 +121,99 @@ pub const Canvas = struct {
         self.fillRoundRect(.{ .x = r.x + thickness, .y = r.y + thickness, .w = r.w - 2 * thickness, .h = r.h - 2 * thickness }, @max(radius - thickness, 0), fill);
     }
 
+    fn roundInset(h: i32, radius: i32, y: i32) i32 {
+        const dy: i32 = if (y < radius) radius - y - 1 else if (y >= h - radius) y - (h - radius) else -1;
+        if (dy < 0) return 0;
+        const rr: f64 = @floatFromInt(radius);
+        const d: f64 = @floatFromInt(dy);
+        const dx = @sqrt(@max(0.0, rr * rr - d * d));
+        return radius - @as(i32, @intFromFloat(@round(dx)));
+    }
+
     /// Filled rounded rectangle blended with the given alpha (0..255).
     pub fn fillRoundRectAlpha(self: *Canvas, r: Rect, radius_in: i32, color: Color, alpha: u32) void {
+        if (r.w <= 0 or r.h <= 0 or alpha == 0) return;
         const radius = @max(0, @min(radius_in, @divTrunc(@min(r.w, r.h), 2)));
         var y: i32 = 0;
         while (y < r.h) : (y += 1) {
-            var inset: i32 = 0;
-            const dy: i32 = if (y < radius) radius - y - 1 else if (y >= r.h - radius) y - (r.h - radius) else -1;
-            if (dy >= 0) {
-                const rr: f64 = @floatFromInt(radius);
-                const d: f64 = @floatFromInt(dy);
-                const dx = @sqrt(@max(0.0, rr * rr - d * d));
-                inset = radius - @as(i32, @intFromFloat(@round(dx)));
+            const inset = roundInset(r.h, radius, y);
+            self.blendSpan(r.x + inset, r.x + r.w - inset, r.y + y, color, alpha);
+        }
+    }
+
+    /// Soft diffuse shadow around `card`, skipping the opaque interior of `card`
+    /// so even 4K shadows touch only the thin outer halo instead of millions of
+    /// pixels that the card immediately overwrites.
+    pub fn drawCardShadow(self: *Canvas, card: Rect, card_radius: i32, spread: i32, offset_y: i32, color: Color) void {
+        if (card.w <= 0 or card.h <= 0 or spread <= 0) return;
+        const steps: i32 = 10;
+        const inner_r = @max(0, @min(card_radius, @divTrunc(@min(card.w, card.h), 2)));
+        var step: i32 = steps;
+        while (step > 0) : (step -= 1) {
+            const s = @max(1, @divTrunc(spread * step, steps));
+            const r = Rect{ .x = card.x - s, .y = card.y - s + offset_y, .w = card.w + 2 * s, .h = card.h + 2 * s };
+            const outer_r = @max(0, @min(card_radius + s, @divTrunc(@min(r.w, r.h), 2)));
+            const alpha: u32 = @intCast(@max(4, @divTrunc(18 * (steps - step + 1), steps)));
+            var y: i32 = 0;
+            while (y < r.h) : (y += 1) {
+                const sy = r.y + y;
+                if (sy < 0 or sy >= self.height) continue;
+                const oi = roundInset(r.h, outer_r, y);
+                const ox0 = r.x + oi;
+                const ox1 = r.x + r.w - oi;
+                if (sy >= card.y and sy < card.y + card.h) {
+                    const ii = roundInset(card.h, inner_r, sy - card.y);
+                    const ix0 = card.x + ii;
+                    const ix1 = card.x + card.w - ii;
+                    if (ox0 < ix0) self.blendSpan(ox0, ix0, sy, color, alpha);
+                    if (ix1 < ox1) self.blendSpan(ix1, ox1, sy, color, alpha);
+                } else {
+                    self.blendSpan(ox0, ox1, sy, color, alpha);
+                }
             }
-            var x = r.x + inset;
-            while (x < r.x + r.w - inset) : (x += 1) self.putPixel(x, r.y + y, color, alpha);
         }
     }
 
     /// Draws a 1px outline of a rounded rectangle in color (no fill change).
     pub fn strokeRoundRectOutline(self: *Canvas, r: Rect, radius_in: i32, color: Color) void {
+        if (r.w <= 0 or r.h <= 0) return;
         const radius = @max(0, @min(radius_in, @divTrunc(@min(r.w, r.h), 2)));
+        var prev_inset: i32 = radius;
         var y: i32 = 0;
         while (y < r.h) : (y += 1) {
-            var inset: i32 = 0;
-            const dy: i32 = if (y < radius) radius - y - 1 else if (y >= r.h - radius) y - (r.h - radius) else -1;
-            if (dy >= 0) {
-                const rr: f64 = @floatFromInt(radius);
-                const d: f64 = @floatFromInt(dy);
-                const dx = @sqrt(@max(0.0, rr * rr - d * d));
-                inset = radius - @as(i32, @intFromFloat(@round(dx)));
-            }
-            if (y == 0 or y == r.h - 1 or dy >= 0) {
+            const inset = roundInset(r.h, radius, y);
+            if (y == 0 or y == r.h - 1) {
                 self.fillRect(.{ .x = r.x + inset, .y = r.y + y, .w = r.w - 2 * inset, .h = 1 }, color);
+            } else if (y < radius or y >= r.h - radius) {
+                const lo = @min(inset, prev_inset);
+                const hi = @max(inset, prev_inset);
+                const span = @max(1, hi - lo);
+                self.fillRect(.{ .x = r.x + lo, .y = r.y + y, .w = span, .h = 1 }, color);
+                self.fillRect(.{ .x = r.x + r.w - lo - span, .y = r.y + y, .w = span, .h = 1 }, color);
             } else {
                 self.putPixel(r.x, r.y + y, color, 255);
                 self.putPixel(r.x + r.w - 1, r.y + y, color, 255);
             }
+            prev_inset = inset;
         }
     }
 
     pub fn fillCircle(self: *Canvas, cx: i32, cy: i32, radius: i32, color: Color) void {
-        var y = -radius;
-        while (y <= radius) : (y += 1) {
-            var x = -radius;
-            while (x <= radius) : (x += 1) {
-                const d2 = x * x + y * y;
-                if (d2 <= radius * radius) {
-                    const edge = radius * radius - d2;
-                    const alpha: u32 = if (edge < radius * 2) 140 else 255;
-                    self.putPixel(cx + x, cy + y, color, alpha);
-                }
+        if (radius <= 0) return;
+        const r2: f64 = @floatFromInt(@as(i64, radius) * @as(i64, radius));
+        var dy = -radius;
+        while (dy <= radius) : (dy += 1) {
+            const py = cy + dy;
+            if (py < 0 or py >= self.height) continue;
+            const d2: f64 = @floatFromInt(@as(i64, dy) * @as(i64, dy));
+            const half: i32 = @intFromFloat(@floor(@sqrt(@max(0.0, r2 - d2))));
+            if (half <= 0) {
+                self.putPixel(cx, py, color, 180);
+                continue;
             }
+            self.blendSpan(cx - half + 1, cx + half, py, color, 255);
+            self.putPixel(cx - half, py, color, 140);
+            self.putPixel(cx + half, py, color, 140);
         }
     }
 

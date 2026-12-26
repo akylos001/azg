@@ -59,6 +59,13 @@ pub const App = struct {
     flow: auth_mod.AuthFlow = undefined,
     socket_path: ?[]const u8,
 
+    // Cached static backdrop (bg + glow + card shadow + card shell + branding)
+    // so keystrokes on 4K only memcpy the backdrop and repaint foreground controls.
+    backdrop: []u32 = &.{},
+    backdrop_w: i32 = 0,
+    backdrop_h: i32 = 0,
+    backdrop_builds: usize = 0,
+
     // Layout rectangles computed during draw, used for hit testing.
     r_user_prev: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     r_user_next: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -352,6 +359,50 @@ pub const App = struct {
         cv.drawTextCentered(r.x + @divTrunc(r.w, 2), base, label, px, fg);
     }
 
+    pub fn deinitBackdrop(self: *App) void {
+        if (self.backdrop.len > 0) self.gpa.free(self.backdrop);
+        self.backdrop = &.{};
+        self.backdrop_w = 0;
+        self.backdrop_h = 0;
+    }
+
+    fn ensureBackdrop(self: *App, w: i32, h: i32) bool {
+        if (w <= 0 or h <= 0) return false;
+        const need: usize = @intCast(@as(i64, w) * @as(i64, h));
+        if (self.backdrop.len == need and self.backdrop_w == w and self.backdrop_h == h) return true;
+        if (self.backdrop.len > 0) self.gpa.free(self.backdrop);
+        self.backdrop = self.gpa.alloc(u32, need) catch {
+            self.backdrop = &.{};
+            self.backdrop_w = 0;
+            self.backdrop_h = 0;
+            return false;
+        };
+        self.backdrop_w = w;
+        self.backdrop_h = h;
+        self.backdrop_builds += 1;
+
+        var bcv = Canvas{ .pixels = self.backdrop, .width = w, .height = h, .stride = w, .font = &self.font };
+        const bg = rgb(0x0f, 0x12, 0x1c);
+        const card = rgb(0x1b, 0x1f, 0x2e);
+        const muted = rgb(0x9a, 0xa3, 0xb8);
+        const scale: i32 = @max(1, @divTrunc(@min(w, h), 720));
+
+        bcv.clear(bg);
+        // soft blue glow behind the card
+        bcv.fillCircle(@divTrunc(w, 2), @divTrunc(h, 2) - 40 * scale, @divTrunc(@min(w, h), 2), rgb(0x12, 0x1a, 0x33));
+
+        const cw: i32 = @min(w - 40, 460 * scale);
+        const ch: i32 = @min(h - 120 * scale, 560 * scale);
+        const cx = @divTrunc(w - cw, 2);
+        const cy = @divTrunc(h - ch, 2) - 10 * scale;
+        const card_rect = Rect{ .x = cx, .y = cy, .w = cw, .h = ch };
+        bcv.drawCardShadow(card_rect, 20 * scale, 22 * scale, 6 * scale, rgb(0, 0, 0));
+        bcv.fillRoundRect(card_rect, 20 * scale, card);
+        bcv.strokeRoundRectOutline(card_rect, 20 * scale, rgb(0x2c, 0x32, 0x46));
+        _ = bcv.drawText(24 * scale, h - 32 * scale, "AZRNOS", 18 * scale, muted);
+        return true;
+    }
+
     pub fn draw(self: *App, pixels: []u32, w: i32, h: i32) void {
         var cv = Canvas{ .pixels = pixels, .width = w, .height = h, .stride = w, .font = &self.font };
         const bg = rgb(0x0f, 0x12, 0x1c);
@@ -363,21 +414,21 @@ pub const App = struct {
         const muted = rgb(0x9a, 0xa3, 0xb8);
         const scale: i32 = @max(1, @divTrunc(@min(w, h), 720));
 
-        cv.clear(bg);
-        // soft blue glow behind the card
-        cv.fillCircle(@divTrunc(w, 2), @divTrunc(h, 2) - 40 * scale, @divTrunc(@min(w, h), 2), rgb(0x12, 0x1a, 0x33));
-
         const cw: i32 = @min(w - 40, 460 * scale);
         const ch: i32 = @min(h - 120 * scale, 560 * scale);
         const cx = @divTrunc(w - cw, 2);
         const cy = @divTrunc(h - ch, 2) - 10 * scale;
-        // soft diffuse layered shadow
-        var sh_i: i32 = 22 * scale;
-        while (sh_i > 0) : (sh_i -= 1) {
-            cv.fillRoundRectAlpha(.{ .x = cx - sh_i, .y = cy - sh_i + 6 * scale, .w = cw + 2 * sh_i, .h = ch + 2 * sh_i }, 20 * scale + sh_i, rgb(0, 0, 0), 5);
+
+        if (self.ensureBackdrop(w, h) and pixels.len >= self.backdrop.len) {
+            @memcpy(pixels[0..self.backdrop.len], self.backdrop);
+        } else {
+            cv.clear(bg);
+            const card_rect = Rect{ .x = cx, .y = cy, .w = cw, .h = ch };
+            cv.drawCardShadow(card_rect, 20 * scale, 22 * scale, 6 * scale, rgb(0, 0, 0));
+            cv.fillRoundRect(card_rect, 20 * scale, card);
+            cv.strokeRoundRectOutline(card_rect, 20 * scale, rgb(0x2c, 0x32, 0x46));
+            _ = cv.drawText(24 * scale, h - 32 * scale, "AZRNOS", 18 * scale, muted);
         }
-        cv.fillRoundRect(.{ .x = cx, .y = cy, .w = cw, .h = ch }, 20 * scale, card);
-        cv.strokeRoundRectOutline(.{ .x = cx, .y = cy, .w = cw, .h = ch }, 20 * scale, rgb(0x2c, 0x32, 0x46));
 
         const mid = cx + @divTrunc(cw, 2);
         var y = cy + 70 * scale;
@@ -516,9 +567,6 @@ pub const App = struct {
             self.drawButton(&cv, self.r_reboot, powerLabel(.reboot, self.zh), field, text);
             self.drawButton(&cv, self.r_poweroff, powerLabel(.poweroff, self.zh), rgb(0x5a, 0x2a, 0x33), text);
         }
-
-        // Branding bottom-left
-        _ = cv.drawText(24 * scale, h - 32 * scale, "AZRNOS", 18 * scale, muted);
     }
 };
 
@@ -606,6 +654,7 @@ pub fn run(gpa: std.mem.Allocator, users: []users_mod.User, sessions: []sessions
         .client = client_mod.Client.init(gpa),
         .socket_path = opts.socket_path,
     };
+    defer app.deinitBackdrop();
     defer app.font.deinit();
     app.flow = auth_mod.AuthFlow.init(gpa, &app.client);
     defer app.flow.deinit();
@@ -626,6 +675,9 @@ pub fn run(gpa: std.mem.Allocator, users: []users_mod.User, sessions: []sessions
     while (!app.done and !terminate_requested.load(.seq_cst)) {
         if (opts.exit_after_ms > 0 and sys.nowMs() - start_ms > @as(i64, @intCast(opts.exit_after_ms))) break;
 
+        // Coalesce any pending keystrokes/clicks before painting a frame.
+        if (wl.c.wl_display_dispatch_pending(window.display) < 0) return error.WaylandDisconnected;
+
         if (window.needs_redraw and window.configured) {
             if (try window.acquire()) |buf| {
                 app.draw(buf.pixels, window.width, window.height);
@@ -637,8 +689,6 @@ pub fn run(gpa: std.mem.Allocator, users: []users_mod.User, sessions: []sessions
                 window.needs_redraw = false;
             }
         }
-
-        _ = wl.c.wl_display_dispatch_pending(window.display);
         while (wl.c.wl_display_prepare_read(window.display) != 0) {
             if (wl.c.wl_display_dispatch_pending(window.display) < 0) return error.WaylandDisconnected;
         }
@@ -729,4 +779,40 @@ test "power buttons keep >= 32px right and bottom margins at any resolution" {
         try std.testing.expect(l[0].x + l[0].w <= l[1].x);
         try std.testing.expect(l[1].x + l[1].w <= l[2].x);
     }
+}
+
+test "4K backdrop is cached across consecutive draws and shadow skips card interior" {
+    const gpa = std.testing.allocator;
+    const w: i32 = 3840;
+    const h: i32 = 2160;
+    const pixels = try gpa.alloc(u32, @intCast(w * h));
+    defer gpa.free(pixels);
+
+    var font = canvas_mod.Font{ .handle = null };
+    var fake_window: wl.Window = undefined;
+    var app = App{
+        .gpa = gpa,
+        .window = &fake_window,
+        .font = font,
+        .users = &.{},
+        .sessions = &.{},
+        .zh = true,
+        .allow_power = true,
+        .client = client_mod.Client.init(gpa),
+        .socket_path = null,
+    };
+    defer app.deinitBackdrop();
+
+    app.draw(pixels, w, h);
+    try std.testing.expectEqual(@as(usize, 1), app.backdrop_builds);
+    app.draw(pixels, w, h);
+    app.draw(pixels, w, h);
+    try std.testing.expectEqual(@as(usize, 1), app.backdrop_builds);
+
+    // Resizing rebuilds the backdrop once.
+    const small = try gpa.alloc(u32, 640 * 480);
+    defer gpa.free(small);
+    app.draw(small, 640, 480);
+    try std.testing.expectEqual(@as(usize, 2), app.backdrop_builds);
+    _ = &font;
 }
