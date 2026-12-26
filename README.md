@@ -15,7 +15,7 @@ AZG **不直接调用 PAM**、**不以 root 运行**、**不保存密码**；PAM
   处理 `success` / `error` / `auth_message`（`visible` / `secret` / `info` / `error`）
 - 用户发现：解析 `/etc/passwd`，仅列出 UID ≥ 1000 且 < 65534、且 shell 不是 nologin/false 的用户
 - 会话发现：解析 `/usr/share/wayland-sessions/*.desktop`（及 `/usr/local/share/wayland-sessions`），
-  默认加入内置 `AZRNOS Desktop`（`azc --session`）
+  默认加入内置 `AZRNOS Desktop`（`azc --session --exec azs`）
 - 电源操作：挂起 / 重启 / 关机，通过 `systemd-logind` D-Bus（`org.freedesktop.login1.Manager`），需二次点击确认
 - 安全：密码缓冲区用 `std.crypto.secureZero` 清零；发送密码的协议帧发送后立即清零；日志不输出密码；
   连续失败指数退避；退出/异常时取消未完成的认证会话；严格校验用户名与会话命令
@@ -143,7 +143,7 @@ weston &
 
 4. 验收：
    - 界面列出系统用户（UID ≥ 1000）
-   - 正确密码 → 认证通过 → 启动所选会话（默认 `AZRNOS Desktop` = `azc --session`）
+   - 正确密码 → 认证通过 → 启动所选会话（默认 `AZRNOS Desktop` = `azc --session --exec azs`）
    - 错误密码 → 显示错误，可重试；连续失败会出现等待倒计时
    - `Esc` 取消当前认证
    - 切换会话后登录进入对应会话
@@ -181,7 +181,7 @@ polkit.addRule(function(action, subject) {
 | `sessions_dirs` | `/usr/local/share/wayland-sessions:/usr/share/wayland-sessions` | 会话目录（冒号分隔） |
 | `include_azrnos_session` | `true` | 是否加入内置 AZRNOS Desktop |
 | `azrnos_session_name` | `AZRNOS Desktop` | 内置会话名称 |
-| `azrnos_session_exec` | `azc --session` | 内置会话命令 |
+| `azrnos_session_exec` | `azc --session --exec azs` | 内置会话命令 |
 | `default_user` | 空 | 默认选中的用户 |
 | `min_uid` | `1000` | 最小 UID |
 | `use_layer_shell` | `true` | 优先使用 wlr-layer-shell |

@@ -36,7 +36,7 @@ test "integration: create_session -> secret prompt -> password -> start_session 
     const o2 = try answer(&flow, "azrnos");
     try std.testing.expect(o2 == .authenticated);
 
-    const o3 = try flow.start(&.{ "azc", "--session" }, &.{});
+    const o3 = try flow.start(&.{ "azc", "--session", "--exec", "azs" }, &.{});
     try std.testing.expect(o3 == .started);
     try std.testing.expect(!client.session_active);
     client.close();
@@ -44,7 +44,7 @@ test "integration: create_session -> secret prompt -> password -> start_session 
     try std.testing.expectEqual(@as(u32, 1), server.created.load(.seq_cst));
     try std.testing.expectEqual(@as(u32, 1), server.started.load(.seq_cst));
     var cmd_buf: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("azc --session", server.lastCommand(&cmd_buf));
+    try std.testing.expectEqualStrings("azc --session --exec azs", server.lastCommand(&cmd_buf));
 }
 
 test "integration: wrong password fails, retry succeeds" {

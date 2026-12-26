@@ -498,13 +498,10 @@ pub const App = struct {
 
         // Power buttons bottom-right
         if (self.allow_power) {
-            const bw = 120 * scale;
-            const bh = 40 * scale;
-            const gap = 12 * scale;
-            const by = h - bh - 24 * scale;
-            self.r_poweroff = .{ .x = w - 24 * scale - bw, .y = by, .w = bw, .h = bh };
-            self.r_reboot = .{ .x = self.r_poweroff.x - gap - bw, .y = by, .w = bw, .h = bh };
-            self.r_suspend = .{ .x = self.r_reboot.x - gap - bw, .y = by, .w = bw, .h = bh };
+            const layout = powerButtonLayout(w, h, scale);
+            self.r_suspend = layout[0];
+            self.r_reboot = layout[1];
+            self.r_poweroff = layout[2];
             self.drawButton(&cv, self.r_suspend, powerLabel(.suspend_action, self.zh), field, text);
             self.drawButton(&cv, self.r_reboot, powerLabel(.reboot, self.zh), field, text);
             self.drawButton(&cv, self.r_poweroff, powerLabel(.poweroff, self.zh), rgb(0x5a, 0x2a, 0x33), text);
@@ -643,5 +640,51 @@ fn dumpPpm(path: []const u8, pixels: []const u32, w: i32, h: i32) void {
             row[xi * 3 + 2] = @truncate(p);
         }
         sys.writeAll(io_fd, row[0..@intCast(@min(w, 4096) * 3)]) catch return;
+    }
+}
+
+/// Minimum distance between the power buttons and the right/bottom screen edges.
+pub const power_edge_margin: i32 = 32;
+
+/// Lay out Suspend / Reboot / Power off anchored to the bottom-right corner.
+/// Right and bottom margins are always >= 32px (more on large/high-DPI viewports).
+/// On narrow viewports the buttons shrink so the left-most one stays on screen.
+pub fn powerButtonLayout(w: i32, h: i32, scale: i32) [3]Rect {
+    const margin_r: i32 = @max(power_edge_margin, power_edge_margin * scale);
+    const margin_b: i32 = @max(power_edge_margin, power_edge_margin * scale);
+    const gap: i32 = 12 * scale;
+    var bw: i32 = 120 * scale;
+    const bh: i32 = 40 * scale;
+    const avail = w - 2 * margin_r - 2 * gap;
+    if (avail > 0 and 3 * bw > avail) bw = @max(1, @divTrunc(avail, 3));
+    const by = @max(0, h - bh - margin_b);
+    const poweroff_x = @max(0, w - margin_r - bw);
+    const reboot_x = @max(0, poweroff_x - gap - bw);
+    const suspend_x = @max(0, reboot_x - gap - bw);
+    return .{
+        .{ .x = suspend_x, .y = by, .w = bw, .h = bh },
+        .{ .x = reboot_x, .y = by, .w = bw, .h = bh },
+        .{ .x = poweroff_x, .y = by, .w = bw, .h = bh },
+    };
+}
+
+test "power buttons keep >= 32px right and bottom margins at any resolution" {
+    const sizes = [_][2]i32{
+        .{ 640, 480 },   .{ 800, 600 },   .{ 1024, 768 },  .{ 1280, 720 },
+        .{ 1280, 800 },  .{ 1366, 768 },  .{ 1920, 1080 }, .{ 2560, 1440 },
+        .{ 3440, 1440 }, .{ 3840, 2160 }, .{ 1080, 1920 }, .{ 320, 240 },
+    };
+    for (sizes) |sz| {
+        const w = sz[0];
+        const h = sz[1];
+        const scale: i32 = @max(1, @divTrunc(@min(w, h), 720));
+        const l = powerButtonLayout(w, h, scale);
+        const right = l[2].x + l[2].w;
+        const bottom = l[2].y + l[2].h;
+        try std.testing.expect(w - right >= power_edge_margin);
+        try std.testing.expect(h - bottom >= power_edge_margin);
+        try std.testing.expect(l[0].x >= 0);
+        try std.testing.expect(l[0].x + l[0].w <= l[1].x);
+        try std.testing.expect(l[1].x + l[1].w <= l[2].x);
     }
 }

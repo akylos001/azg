@@ -32,13 +32,13 @@ test "unit: discover sessions from a wayland-sessions directory" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "niri.desktop", .data = "[Desktop Entry]\nName=Niri\nExec=niri-session\nType=Application\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "hidden.desktop", .data = "[Desktop Entry]\nName=Hidden\nExec=x\nHidden=true\n" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "azrnos.desktop", .data = "[Desktop Entry]\nName=AZRNOS Desktop\nExec=azc --session\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "azrnos.desktop", .data = "[Desktop Entry]\nName=AZRNOS Desktop\nExec=azc --session --exec azs\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "quoted.desktop", .data = "[Desktop Entry]\nName=Quoted\nExec=\"/opt/my comp/start\" --flag %U\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "readme.txt", .data = "ignored" });
     var path_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const dir_path = path_buf[0..try tmp.dir.realPath(io, &path_buf)];
 
-    const sessions = try azg.session.discover(gpa, io, dir_path, true, "AZRNOS Desktop", "azc --session");
+    const sessions = try azg.session.discover(gpa, io, dir_path, true, "AZRNOS Desktop", "azc --session --exec azs");
     defer azg.session.freeSessions(gpa, sessions);
     try std.testing.expectEqual(@as(usize, 3), sessions.len);
     try std.testing.expect(sessions[0].builtin);
@@ -67,6 +67,6 @@ test "unit: config defaults and file loading" {
     defer cfg.deinit(gpa);
     try std.testing.expectEqualStrings("zh", cfg.language);
     try std.testing.expectEqual(@as(u32, 250), cfg.backoff_base_ms);
-    try std.testing.expectEqualStrings("azc --session", cfg.azrnos_session_exec);
+    try std.testing.expectEqualStrings("azc --session --exec azs", cfg.azrnos_session_exec);
     try std.testing.expectError(error.FileNotFound, azg.config.load(gpa, io, "/nonexistent/azg.conf"));
 }

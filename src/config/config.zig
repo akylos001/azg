@@ -29,7 +29,7 @@ pub const Config = struct {
         c.include_azrnos_session = true;
         c.azrnos_session_name = try gpa.dupe(u8, "AZRNOS Desktop");
         errdefer gpa.free(c.azrnos_session_name);
-        c.azrnos_session_exec = try gpa.dupe(u8, "azc --session");
+        c.azrnos_session_exec = try gpa.dupe(u8, "azc --session --exec azs");
         errdefer gpa.free(c.azrnos_session_exec);
         c.default_user = try gpa.dupe(u8, "");
         errdefer gpa.free(c.default_user);
