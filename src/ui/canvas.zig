@@ -107,6 +107,46 @@ pub const Canvas = struct {
         self.fillRoundRect(.{ .x = r.x + thickness, .y = r.y + thickness, .w = r.w - 2 * thickness, .h = r.h - 2 * thickness }, @max(radius - thickness, 0), fill);
     }
 
+    /// Filled rounded rectangle blended with the given alpha (0..255).
+    pub fn fillRoundRectAlpha(self: *Canvas, r: Rect, radius_in: i32, color: Color, alpha: u32) void {
+        const radius = @max(0, @min(radius_in, @divTrunc(@min(r.w, r.h), 2)));
+        var y: i32 = 0;
+        while (y < r.h) : (y += 1) {
+            var inset: i32 = 0;
+            const dy: i32 = if (y < radius) radius - y - 1 else if (y >= r.h - radius) y - (r.h - radius) else -1;
+            if (dy >= 0) {
+                const rr: f64 = @floatFromInt(radius);
+                const d: f64 = @floatFromInt(dy);
+                const dx = @sqrt(@max(0.0, rr * rr - d * d));
+                inset = radius - @as(i32, @intFromFloat(@round(dx)));
+            }
+            var x = r.x + inset;
+            while (x < r.x + r.w - inset) : (x += 1) self.putPixel(x, r.y + y, color, alpha);
+        }
+    }
+
+    /// Draws a 1px outline of a rounded rectangle in color (no fill change).
+    pub fn strokeRoundRectOutline(self: *Canvas, r: Rect, radius_in: i32, color: Color) void {
+        const radius = @max(0, @min(radius_in, @divTrunc(@min(r.w, r.h), 2)));
+        var y: i32 = 0;
+        while (y < r.h) : (y += 1) {
+            var inset: i32 = 0;
+            const dy: i32 = if (y < radius) radius - y - 1 else if (y >= r.h - radius) y - (r.h - radius) else -1;
+            if (dy >= 0) {
+                const rr: f64 = @floatFromInt(radius);
+                const d: f64 = @floatFromInt(dy);
+                const dx = @sqrt(@max(0.0, rr * rr - d * d));
+                inset = radius - @as(i32, @intFromFloat(@round(dx)));
+            }
+            if (y == 0 or y == r.h - 1 or dy >= 0) {
+                self.fillRect(.{ .x = r.x + inset, .y = r.y + y, .w = r.w - 2 * inset, .h = 1 }, color);
+            } else {
+                self.putPixel(r.x, r.y + y, color, 255);
+                self.putPixel(r.x + r.w - 1, r.y + y, color, 255);
+            }
+        }
+    }
+
     pub fn fillCircle(self: *Canvas, cx: i32, cy: i32, radius: i32, color: Color) void {
         var y = -radius;
         while (y <= radius) : (y += 1) {

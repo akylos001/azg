@@ -7,6 +7,8 @@ pub const Session = struct {
     name: []u8,
     argv: [][]u8,
     builtin: bool = false,
+    /// Simplified Chinese name from Name[zh_CN] / Name[zh_Hans] / Name[zh], if any.
+    name_zh: []u8 = &.{},
 };
 
 pub fn freeArgv(gpa: std.mem.Allocator, argv: []const []u8) void {
@@ -18,6 +20,7 @@ pub fn freeSessions(gpa: std.mem.Allocator, sessions: []Session) void {
     for (sessions) |s| {
         gpa.free(s.id);
         gpa.free(s.name);
+        if (s.name_zh.len > 0) gpa.free(s.name_zh);
         freeArgv(gpa, s.argv);
     }
     gpa.free(sessions);
@@ -143,6 +146,9 @@ pub fn parseDesktop(gpa: std.mem.Allocator, id: []const u8, content: []const u8)
     var seen_group = false;
     var name: ?[]u8 = null;
     errdefer if (name) |n| gpa.free(n);
+    var name_zh: ?[]u8 = null;
+    var zh_score: u8 = 0;
+    errdefer if (name_zh) |n| gpa.free(n);
     var exec: ?[]const u8 = null;
     var hidden = false;
     var no_display = false;
@@ -166,6 +172,15 @@ pub fn parseDesktop(gpa: std.mem.Allocator, id: []const u8, content: []const u8)
         if (std.mem.eql(u8, key, "Name")) {
             if (name) |n| gpa.free(n);
             name = try unescapeValue(gpa, value);
+        } else if (std.mem.startsWith(u8, key, "Name[")) {
+            const close = std.mem.indexOfScalar(u8, key, ']') orelse continue;
+            const loc = key[5..close];
+            const score: u8 = if (std.mem.startsWith(u8, loc, "zh_CN") or std.mem.startsWith(u8, loc, "zh_Hans")) 3 else if (std.mem.eql(u8, loc, "zh")) 2 else if (std.mem.startsWith(u8, loc, "zh")) 1 else 0;
+            if (score > zh_score) {
+                if (name_zh) |n| gpa.free(n);
+                name_zh = try unescapeValue(gpa, value);
+                zh_score = score;
+            }
         } else if (std.mem.eql(u8, key, "Exec")) {
             exec = value;
         } else if (std.mem.eql(u8, key, "TryExec")) {
@@ -196,9 +211,12 @@ pub fn parseDesktop(gpa: std.mem.Allocator, id: []const u8, content: []const u8)
     const final_name = name orelse try gpa.dupe(u8, id);
     name = null;
     errdefer gpa.free(final_name);
+    const zh_name: []u8 = name_zh orelse &.{};
+    name_zh = null;
     return .{
         .id = try gpa.dupe(u8, id),
         .name = final_name,
+        .name_zh = zh_name,
         .argv = argv,
     };
 }
@@ -299,9 +317,11 @@ test "desktop parsing" {
     defer {
         gpa.free(s.id);
         gpa.free(s.name);
+        if (s.name_zh.len > 0) gpa.free(s.name_zh);
         freeArgv(gpa, s.argv);
     }
     try std.testing.expectEqualStrings("Niri", s.name);
+    try std.testing.expectEqualStrings("Niri CN", s.name_zh);
     try std.testing.expectEqual(@as(usize, 1), s.argv.len);
     try std.testing.expectEqualStrings("niri-session", s.argv[0]);
 
@@ -309,4 +329,22 @@ test "desktop parsing" {
     try std.testing.expect(hidden == null);
     const noexec = try parseDesktop(gpa, "h", "[Desktop Entry]\nName=H\n");
     try std.testing.expect(noexec == null);
+}
+
+/// Display name for a session in the Chinese greeter. The built-in AZRNOS
+/// session and any "AZRNOS Desktop" entry are shown as "AZRNOS 桌面"; a
+/// Chinese Name[zh_CN] from the desktop file wins when present.
+pub fn displayNameZh(s: *const Session) []const u8 {
+    if (s.name_zh.len > 0) return s.name_zh;
+    if (s.builtin or std.ascii.eqlIgnoreCase(s.name, "AZRNOS Desktop") or std.ascii.eqlIgnoreCase(s.name, "AZRNOS")) return "AZRNOS 桌面";
+    return s.name;
+}
+
+test "session names shown in Chinese" {
+    var s = Session{ .id = @constCast("azrnos"), .name = @constCast("AZRNOS Desktop"), .argv = &.{}, .builtin = true };
+    try std.testing.expectEqualStrings("AZRNOS 桌面", displayNameZh(&s));
+    var n = Session{ .id = @constCast("niri"), .name = @constCast("Niri"), .argv = &.{} };
+    try std.testing.expectEqualStrings("Niri", displayNameZh(&n));
+    n.name_zh = @constCast("Niri 桌面");
+    try std.testing.expectEqualStrings("Niri 桌面", displayNameZh(&n));
 }

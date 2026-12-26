@@ -27,7 +27,7 @@ pub const Config = struct {
         c.sessions_dirs = try gpa.dupe(u8, "/usr/local/share/wayland-sessions:/usr/share/wayland-sessions");
         errdefer gpa.free(c.sessions_dirs);
         c.include_azrnos_session = true;
-        c.azrnos_session_name = try gpa.dupe(u8, "AZRNOS Desktop");
+        c.azrnos_session_name = try gpa.dupe(u8, "AZRNOS 桌面");
         errdefer gpa.free(c.azrnos_session_name);
         c.azrnos_session_exec = try gpa.dupe(u8, "azc --session --exec azs");
         errdefer gpa.free(c.azrnos_session_exec);
@@ -37,7 +37,7 @@ pub const Config = struct {
         c.use_layer_shell = true;
         c.backoff_base_ms = 1000;
         c.backoff_max_ms = 30000;
-        c.language = try gpa.dupe(u8, "en");
+        c.language = try gpa.dupe(u8, "zh");
         c.loaded_from = null;
         return c;
     }

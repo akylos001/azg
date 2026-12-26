@@ -71,8 +71,11 @@ pub const App = struct {
     r_reboot: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     r_poweroff: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
 
+    /// AZG UI is always Simplified Chinese (the language setting is ignored).
     fn t(self: *const App, en: []const u8, zh: []const u8) []const u8 {
-        return if (self.zh) zh else en;
+        _ = self;
+        _ = en;
+        return zh;
     }
 
     fn setBanner(self: *App, kind: Banner, msg: []const u8) void {
@@ -90,11 +93,11 @@ pub const App = struct {
     fn ensureConnected(self: *App) bool {
         if (self.client.isConnected()) return true;
         const path = self.socket_path orelse {
-            self.setBanner(.error_, self.t("greetd socket not available (GREETD_SOCK unset)", "greetd 套接字不可用（未设置 GREETD_SOCK）"));
+            self.setBanner(.error_, "greetd 套接字不可用（未设置 GREETD_SOCK）");
             return false;
         };
         self.client.connect(path) catch {
-            self.setBanner(.error_, self.t("Cannot connect to greetd", "无法连接到 greetd"));
+            self.setBanner(.error_, "无法连接到 greetd");
             return false;
         };
         return true;
@@ -113,9 +116,9 @@ pub const App = struct {
                 self.prompt_len = n;
                 self.focus = .password;
                 if (self.flow.notices.items.len > 0) {
-                    self.setBanner(.info, self.flow.notices.items);
+                    self.setBanner(.info, localizePam(self.flow.notices.items));
                 } else if (p.kind == .visible) {
-                    self.setBanner(.info, p.text);
+                    self.setBanner(.info, localizePam(p.text));
                 } else {
                     self.banner_len = 0;
                     self.banner_kind = .none;
@@ -123,7 +126,7 @@ pub const App = struct {
             },
             .authenticated => {
                 if (self.sessions.len == 0) {
-                    self.setBanner(.error_, self.t("No session available", "没有可用的会话"));
+                    self.setBanner(.error_, "没有可用的会话");
                     self.flow.cancel();
                     self.in_conversation = false;
                     return;
@@ -133,7 +136,7 @@ pub const App = struct {
                 const n = @min(s.argv.len, argv.len);
                 for (s.argv[0..n], 0..) |a, i| argv[i] = a;
                 const started = self.flow.start(argv[0..n], &.{}) catch {
-                    self.setBanner(.error_, self.t("Failed to start session", "启动会话失败"));
+                    self.setBanner(.error_, "启动会话失败");
                     self.flow.cancel();
                     self.in_conversation = false;
                     return;
@@ -141,7 +144,7 @@ pub const App = struct {
                 self.handleOutcome(started);
             },
             .started => {
-                self.setBanner(.success, self.t("Login successful, starting session...", "登录成功，正在启动会话……"));
+                self.setBanner(.success, "登录成功，正在启动会话……");
                 self.done = true;
                 self.exit_code = 0;
             },
@@ -150,7 +153,7 @@ pub const App = struct {
                 self.in_conversation = false;
                 self.password.clear();
                 self.visible_input.clear();
-                self.setBanner(.error_, self.t("Incorrect password or login failed. Please try again.", "密码错误或登录失败，请重试。"));
+                self.setBanner(.error_, "密码错误或登录失败，请重试。");
             },
             .error_msg => |m| {
                 defer self.gpa.free(m);
@@ -158,16 +161,13 @@ pub const App = struct {
                 self.password.clear();
                 self.visible_input.clear();
                 var buf: [256]u8 = undefined;
-                const msg = std.fmt.bufPrint(&buf, "{s}: {s}", .{ self.t("Error", "错误"), m }) catch m;
+                const msg = std.fmt.bufPrint(&buf, "错误：{s}", .{localizePam(m)}) catch m;
                 self.setBanner(.error_, msg);
             },
             .rate_limited => |ms| {
                 var buf: [128]u8 = undefined;
                 const secs = (ms + 999) / 1000;
-                const msg = if (self.zh)
-                    std.fmt.bufPrint(&buf, "尝试次数过多，请等待 {d} 秒", .{secs}) catch "请稍候"
-                else
-                    std.fmt.bufPrint(&buf, "Too many attempts, wait {d}s", .{secs}) catch "Please wait";
+                const msg = std.fmt.bufPrint(&buf, "尝试次数过多，请等待 {d} 秒", .{secs}) catch "请稍候";
                 self.setBanner(.error_, msg);
             },
         }
@@ -177,7 +177,7 @@ pub const App = struct {
     fn submit(self: *App) void {
         if (self.busy or self.done) return;
         if (self.users.len == 0) {
-            self.setBanner(.error_, self.t("No login users found", "未找到可登录用户"));
+            self.setBanner(.error_, "未找到可登录用户");
             return;
         }
         if (!self.ensureConnected()) return;
@@ -188,7 +188,7 @@ pub const App = struct {
                 return;
             }
             const outcome = self.flow.begin(self.users[self.user_index].name) catch {
-                self.setBanner(.error_, self.t("Authentication service error", "认证服务错误"));
+                self.setBanner(.error_, "认证服务错误");
                 self.client.close();
                 return;
             };
@@ -201,7 +201,7 @@ pub const App = struct {
         var input = self.currentInput();
         const outcome = self.flow.answer(input) catch {
             input.clear();
-            self.setBanner(.error_, self.t("Authentication service error", "认证服务错误"));
+            self.setBanner(.error_, "认证服务错误");
             self.client.close();
             self.in_conversation = false;
             return;
@@ -219,7 +219,7 @@ pub const App = struct {
         self.password.clear();
         self.visible_input.clear();
         self.prompt_len = 0;
-        self.setBanner(.info, self.t("Login cancelled", "已取消登录"));
+        self.setBanner(.info, "已取消登录");
     }
 
     fn cycleUser(self: *App, dir: i32) void {
@@ -243,24 +243,21 @@ pub const App = struct {
         if (self.confirm_power == null or self.confirm_power.? != action) {
             self.confirm_power = action;
             var buf: [160]u8 = undefined;
-            const msg = if (self.zh)
-                std.fmt.bufPrint(&buf, "再次点击或按 Enter 确认：{s}", .{powerLabel(action, true)}) catch "确认？"
-            else
-                std.fmt.bufPrint(&buf, "Click again or press Enter to confirm: {s}", .{action.label()}) catch "Confirm?";
+            const msg = std.fmt.bufPrint(&buf, "再次点击或按回车确认：{s}", .{powerLabel(action, true)}) catch "确认？";
             self.setBanner(.info, msg);
             return;
         }
         self.confirm_power = null;
         power.perform(action) catch |e| {
             const msg = switch (e) {
-                error.Denied => self.t("Power action denied by policy", "电源操作被策略拒绝"),
-                error.BusUnavailable => self.t("systemd-logind is not available", "systemd-logind 不可用"),
-                else => self.t("Power action failed", "电源操作失败"),
+                error.Denied => "电源操作被策略拒绝",
+                error.BusUnavailable => "systemd-logind 不可用",
+                else => "电源操作失败",
             };
             self.setBanner(.error_, msg);
             return;
         };
-        self.setBanner(.info, self.t("Power action requested", "已请求电源操作"));
+        self.setBanner(.info, "已请求电源操作");
     }
 
     // ---- input -------------------------------------------------------------
@@ -357,24 +354,30 @@ pub const App = struct {
 
     pub fn draw(self: *App, pixels: []u32, w: i32, h: i32) void {
         var cv = Canvas{ .pixels = pixels, .width = w, .height = h, .stride = w, .font = &self.font };
-        const bg = rgb(0x14, 0x18, 0x24);
-        const card = rgb(0x1f, 0x25, 0x36);
-        const field = rgb(0x2a, 0x31, 0x45);
-        const accent = rgb(0x4f, 0x8c, 0xff);
+        const bg = rgb(0x0f, 0x12, 0x1c);
+        const card = rgb(0x1b, 0x1f, 0x2e);
+        const field = rgb(0x26, 0x2b, 0x3c);
+        const accent = rgb(0x00, 0x66, 0xff);
+        const success = rgb(0x10, 0xb9, 0x81);
         const text = rgb(0xee, 0xf1, 0xf8);
         const muted = rgb(0x9a, 0xa3, 0xb8);
         const scale: i32 = @max(1, @divTrunc(@min(w, h), 720));
 
         cv.clear(bg);
-        // subtle top band
-        cv.fillRect(.{ .x = 0, .y = 0, .w = w, .h = 6 * scale }, accent);
+        // soft blue glow behind the card
+        cv.fillCircle(@divTrunc(w, 2), @divTrunc(h, 2) - 40 * scale, @divTrunc(@min(w, h), 2), rgb(0x12, 0x1a, 0x33));
 
         const cw: i32 = @min(w - 40, 460 * scale);
         const ch: i32 = @min(h - 120 * scale, 560 * scale);
         const cx = @divTrunc(w - cw, 2);
         const cy = @divTrunc(h - ch, 2) - 10 * scale;
-        cv.fillRoundRect(.{ .x = cx + 4, .y = cy + 8, .w = cw, .h = ch }, 24 * scale, rgb(0x0c, 0x0f, 0x18));
-        cv.fillRoundRect(.{ .x = cx, .y = cy, .w = cw, .h = ch }, 24 * scale, card);
+        // soft diffuse layered shadow
+        var sh_i: i32 = 22 * scale;
+        while (sh_i > 0) : (sh_i -= 1) {
+            cv.fillRoundRectAlpha(.{ .x = cx - sh_i, .y = cy - sh_i + 6 * scale, .w = cw + 2 * sh_i, .h = ch + 2 * sh_i }, 20 * scale + sh_i, rgb(0, 0, 0), 5);
+        }
+        cv.fillRoundRect(.{ .x = cx, .y = cy, .w = cw, .h = ch }, 20 * scale, card);
+        cv.strokeRoundRectOutline(.{ .x = cx, .y = cy, .w = cw, .h = ch }, 20 * scale, rgb(0x2c, 0x32, 0x46));
 
         const mid = cx + @divTrunc(cw, 2);
         var y = cy + 70 * scale;
@@ -414,13 +417,13 @@ pub const App = struct {
                 cv.drawTextCentered(mid, y + 24 * scale, u.name, 15 * scale, muted);
             }
         } else {
-            cv.drawTextCentered(mid, y, self.t("No users", "无用户"), 24 * scale, muted);
+            cv.drawTextCentered(mid, y, "无用户", 24 * scale, muted);
         }
         if (self.focus == .user) cv.fillRect(.{ .x = mid - 40 * scale, .y = y + 32 * scale, .w = 80 * scale, .h = 3 }, accent);
         y += 64 * scale;
 
         // Prompt label (for visible PAM questions like OTP)
-        const label = if (self.prompt_len > 0 and self.prompt_visible) std.mem.trim(u8, self.prompt_text[0..self.prompt_len], " :") else self.t("Password", "密码");
+        const label = if (self.prompt_len > 0 and self.prompt_visible) localizePam(std.mem.trim(u8, self.prompt_text[0..self.prompt_len], " :")) else "密码";
         _ = cv.drawText(cx + 40 * scale, y, label, 14 * scale, muted);
         y += 10 * scale;
 
@@ -429,12 +432,16 @@ pub const App = struct {
         const fh = 50 * scale;
         self.r_password = .{ .x = cx + 40 * scale, .y = y, .w = fw, .h = fh };
         const border = if (self.focus == .password) accent else rgb(0x3a, 0x43, 0x5c);
+        if (self.focus == .password) {
+            // crisp electric-blue focus outline with a soft outer halo
+            cv.strokeRoundRectOutline(.{ .x = self.r_password.x - 3 * scale, .y = self.r_password.y - 3 * scale, .w = fw + 6 * scale, .h = fh + 6 * scale }, 15 * scale, rgb(0x0d, 0x33, 0x80));
+        }
         cv.strokeRoundRect(self.r_password, 12 * scale, 2 * scale, border, field);
         const input = self.currentInput();
         const base = y + @divTrunc(fh, 2) + @divTrunc(cv.ascender(20 * scale), 2) - 2 * scale;
         const tx = self.r_password.x + 16 * scale;
         if (input.len == 0) {
-            _ = cv.drawText(tx, base, self.t("Enter password", "请输入密码"), 18 * scale, rgb(0x6b, 0x74, 0x8c));
+            _ = cv.drawText(tx, base, "请输入密码", 18 * scale, rgb(0x6b, 0x74, 0x8c));
         } else if (self.show_password or self.prompt_visible) {
             _ = cv.drawText(tx, base, input.slice(), 20 * scale, text);
         } else {
@@ -462,35 +469,38 @@ pub const App = struct {
         // eye toggle
         self.r_eye = .{ .x = self.r_password.x + fw - 48 * scale, .y = y + 7 * scale, .w = 40 * scale, .h = fh - 14 * scale };
         cv.fillRoundRect(self.r_eye, 8 * scale, rgb(0x36, 0x3f, 0x58));
-        cv.drawTextCentered(self.r_eye.x + @divTrunc(self.r_eye.w, 2), self.r_eye.y + @divTrunc(self.r_eye.h, 2) + 5 * scale, if (self.show_password) self.t("Hide", "隐藏") else self.t("Show", "显示"), 12 * scale, text);
+        cv.drawTextCentered(self.r_eye.x + @divTrunc(self.r_eye.w, 2), self.r_eye.y + @divTrunc(self.r_eye.h, 2) + 5 * scale, if (self.show_password) "隐藏" else "显示", 12 * scale, text);
         y += fh + 26 * scale;
 
         // Session selector
-        _ = cv.drawText(cx + 40 * scale, y, self.t("Session", "会话"), 14 * scale, muted);
+        _ = cv.drawText(cx + 40 * scale, y, "会话", 14 * scale, muted);
         y += 10 * scale;
         const sh = 42 * scale;
-        cv.fillRoundRect(.{ .x = cx + 40 * scale, .y = y, .w = fw, .h = sh }, 12 * scale, field);
+        // pill-shaped session switcher
+        cv.fillRoundRect(.{ .x = cx + 40 * scale, .y = y, .w = fw, .h = sh }, @divTrunc(sh, 2), field);
+        if (self.focus == .session) cv.strokeRoundRectOutline(.{ .x = cx + 40 * scale, .y = y, .w = fw, .h = sh }, @divTrunc(sh, 2), accent);
         self.r_session_prev = .{ .x = cx + 44 * scale, .y = y + 4 * scale, .w = sh - 8 * scale, .h = sh - 8 * scale };
         self.r_session_next = .{ .x = cx + 40 * scale + fw - sh + 4 * scale, .y = y + 4 * scale, .w = sh - 8 * scale, .h = sh - 8 * scale };
         if (self.sessions.len > 1) {
             self.drawButton(&cv, self.r_session_prev, "<", rgb(0x36, 0x3f, 0x58), text);
             self.drawButton(&cv, self.r_session_next, ">", rgb(0x36, 0x3f, 0x58), text);
         }
-        const sname = if (self.sessions.len > 0) self.sessions[self.session_index].name else self.t("No sessions", "无会话");
+        const sname = if (self.sessions.len > 0) sessions_mod.displayNameZh(&self.sessions[self.session_index]) else "无会话";
         cv.drawTextCentered(mid, y + @divTrunc(sh, 2) + 6 * scale, sname, 17 * scale, if (self.focus == .session) accent else text);
         y += sh + 24 * scale;
 
         // Login button
         self.r_login = .{ .x = cx + 40 * scale, .y = y, .w = fw, .h = 50 * scale };
-        const lbg = if (self.focus == .login) rgb(0x6f, 0xa2, 0xff) else accent;
-        self.drawButton(&cv, self.r_login, self.t("Log in", "登 录"), lbg, rgb(255, 255, 255));
+        const lbg = if (self.focus == .login) rgb(0x2e, 0x82, 0xff) else accent;
+        if (self.focus == .login) cv.strokeRoundRectOutline(.{ .x = self.r_login.x - 3 * scale, .y = self.r_login.y - 3 * scale, .w = fw + 6 * scale, .h = 56 * scale }, 28 * scale, rgb(0x9c, 0xc2, 0xff));
+        self.drawButton(&cv, self.r_login, "登 录", lbg, rgb(255, 255, 255));
         y += 50 * scale + 18 * scale;
 
         // Banner
         if (self.banner_len > 0) {
             const col = switch (self.banner_kind) {
                 .error_ => rgb(0xff, 0x6b, 0x6b),
-                .success => rgb(0x5c, 0xd6, 0x8d),
+                .success => success,
                 else => rgb(0xf2, 0xc9, 0x4c),
             };
             cv.drawTextCentered(mid, y + 8 * scale, self.banner[0..self.banner_len], 15 * scale, col);
@@ -512,11 +522,43 @@ pub const App = struct {
     }
 };
 
+/// Maps common English PAM / greetd messages to Simplified Chinese. Messages
+/// that are already Chinese (or unknown) are returned unchanged.
+pub fn localizePam(msg: []const u8) []const u8 {
+    const t = std.mem.trim(u8, msg, " \t\r\n:：");
+    const table = [_]struct { en: []const u8, zh: []const u8 }{
+        .{ .en = "Password", .zh = "密码" },
+        .{ .en = "Login", .zh = "用户名" },
+        .{ .en = "Username", .zh = "用户名" },
+        .{ .en = "Verification code", .zh = "验证码" },
+        .{ .en = "Login incorrect", .zh = "用户名或密码错误" },
+        .{ .en = "Authentication failure", .zh = "认证失败" },
+        .{ .en = "authentication failed", .zh = "认证失败" },
+        .{ .en = "Account locked", .zh = "账户已锁定" },
+        .{ .en = "Account expired", .zh = "账户已过期" },
+        .{ .en = "Password expired", .zh = "密码已过期" },
+        .{ .en = "You are required to change your password immediately", .zh = "需要立即修改密码" },
+    };
+    for (table) |e| {
+        if (std.ascii.eqlIgnoreCase(t, e.en)) return e.zh;
+    }
+    if (std.ascii.startsWithIgnoreCase(t, "Password")) return "密码";
+    return msg;
+}
+
+test "PAM messages are shown in Chinese" {
+    try std.testing.expectEqualStrings("密码", localizePam("Password: "));
+    try std.testing.expectEqualStrings("用户名或密码错误", localizePam("Login incorrect"));
+    try std.testing.expectEqualStrings("认证失败", localizePam("authentication failed"));
+    try std.testing.expectEqualStrings("请输入指纹", localizePam("请输入指纹"));
+}
+
 fn powerLabel(a: power.Action, zh: bool) []const u8 {
+    _ = zh;
     return switch (a) {
-        .suspend_action => if (zh) "挂起" else "Suspend",
-        .reboot => if (zh) "重启" else "Reboot",
-        .poweroff => if (zh) "关机" else "Power off",
+        .suspend_action => "休眠",
+        .reboot => "重启",
+        .poweroff => "关机",
     };
 }
 

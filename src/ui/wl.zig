@@ -151,7 +151,7 @@ pub const Window = struct {
             _ = c.azg_add_listener(self.xdg_surface.?, &xdg_surface_listener, self);
             self.xdg_toplevel = c.azg_xdg_surface_get_toplevel(self.xdg_surface.?) orelse return error.SurfaceFailed;
             _ = c.azg_add_listener(self.xdg_toplevel.?, &xdg_toplevel_listener, self);
-            c.azg_xdg_toplevel_set_title(self.xdg_toplevel.?, "AZRNOS Greeter");
+            c.azg_xdg_toplevel_set_title(self.xdg_toplevel.?, "AZRNOS 登录");
             c.azg_xdg_toplevel_set_app_id(self.xdg_toplevel.?, "azg");
             c.azg_xdg_toplevel_set_fullscreen(self.xdg_toplevel.?);
         } else return error.NoShellProtocol;
