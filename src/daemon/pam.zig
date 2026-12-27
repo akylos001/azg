@@ -213,7 +213,7 @@ pub const Session = struct {
 };
 
 pub const AuthResult = union(enum) {
-    ok: Session,
+    ok,
     err: struct {
         rc: c_int,
         message: []const u8,
@@ -224,53 +224,17 @@ fn putEnvPairs(lib: *const LibPam, h: *PamHandle, pairs: []const [*:0]const u8) 
     for (pairs) |kv| _ = lib.pam_putenv(h, kv);
 }
 
-/// Open a PAM session for the unprivileged greeter user (no password prompt).
-/// This registers the greeter with systemd-logind so azc can acquire DRM/input on the VT.
-pub fn openGreeterSession(
-    lib: *const LibPam,
-    service: [*:0]const u8,
-    greeter_user: [*:0]const u8,
-    tty_name: [*:0]const u8,
-    vt: u8,
-) !Session {
-    const conv = PamConv{ .conv = noopConv, .appdata_ptr = null };
-    var handle: ?*PamHandle = null;
-    var rc = lib.pam_start(service, greeter_user, &conv, &handle);
-    if (rc != PAM_SUCCESS or handle == null) return error.PamStartFailed;
-    const h = handle.?;
-    errdefer _ = lib.pam_end(h, rc);
-
-    _ = lib.pam_set_item(h, PAM_TTY, tty_name);
-
-    var vt_buf: [24]u8 = undefined;
-    const vt_env = std.fmt.bufPrintSentinel(&vt_buf, "XDG_VTNR={d}", .{vt}, 0) catch "XDG_VTNR=1";
-    putEnvPairs(lib, h, &.{
-        "XDG_SESSION_TYPE=wayland",
-        "XDG_SESSION_CLASS=greeter",
-        "XDG_SEAT=seat0",
-        vt_env.ptr,
-    });
-
-    rc = lib.pam_open_session(h, 0);
-    if (rc != PAM_SUCCESS) return error.PamOpenSessionFailed;
-
-    return .{
-        .lib = lib,
-        .handle = h,
-        .has_creds = false,
-        .session_open = true,
-    };
-}
-
-/// Authenticate a user via PAM and open their login session.
+/// Authenticate a user via PAM (auth + account checks) without opening a session.
+/// The logind session itself is registered later by the session child process
+/// (see daemon/session.zig), because pam_systemd registers the calling PID and
+/// azgd is already the leader of the greeter's logind session.
 /// Always securely zeroes `password_buf` before returning!
-pub fn authenticateAndOpenUserSession(
+pub fn authenticateUser(
     lib: *const LibPam,
     service: [*:0]const u8,
     username: [*:0]const u8,
     password_buf: []u8,
     tty_name: [*:0]const u8,
-    vt: u8,
 ) AuthResult {
     defer std.crypto.secureZero(u8, password_buf);
 
@@ -285,17 +249,6 @@ pub fn authenticateAndOpenUserSession(
 
     _ = lib.pam_set_item(h, PAM_TTY, tty_name);
 
-    var vt_buf: [24]u8 = undefined;
-    const vt_env = std.fmt.bufPrintSentinel(&vt_buf, "XDG_VTNR={d}", .{vt}, 0) catch "XDG_VTNR=1";
-    putEnvPairs(lib, h, &.{
-        "XDG_SESSION_TYPE=wayland",
-        "XDG_SESSION_CLASS=user",
-        "XDG_SEAT=seat0",
-        "XDG_CURRENT_DESKTOP=AZRNOS",
-        "XDG_SESSION_DESKTOP=AZRNOS",
-        vt_env.ptr,
-    });
-
     rc = lib.pam_authenticate(h, 0);
     if (rc != PAM_SUCCESS) {
         _ = lib.pam_end(h, rc);
@@ -308,25 +261,70 @@ pub fn authenticateAndOpenUserSession(
         return .{ .err = .{ .rc = rc, .message = localizePamError(rc) } };
     }
 
-    rc = lib.pam_setcred(h, PAM_ESTABLISH_CRED);
-    if (rc != PAM_SUCCESS) {
-        _ = lib.pam_end(h, rc);
-        return .{ .err = .{ .rc = rc, .message = localizePamError(rc) } };
+    _ = lib.pam_end(h, PAM_SUCCESS);
+    return .ok;
+}
+
+/// Open a PAM session in the calling process (must be the session child, as root,
+/// not yet inside any logind session). On success the returned session owns the
+/// PAM handle; its environment (XDG_SESSION_ID, XDG_RUNTIME_DIR, ...) is read
+/// with getEnvList(). `establish_creds` calls pam_setcred(PAM_ESTABLISH_CRED).
+pub fn openSessionHere(
+    lib: *const LibPam,
+    service: [*:0]const u8,
+    username: [*:0]const u8,
+    tty_name: [*:0]const u8,
+    vt: u8,
+    is_greeter: bool,
+) !Session {
+    const conv = PamConv{ .conv = noopConv, .appdata_ptr = null };
+    var handle: ?*PamHandle = null;
+    var rc = lib.pam_start(service, username, &conv, &handle);
+    if (rc != PAM_SUCCESS or handle == null) return error.PamStartFailed;
+    const h = handle.?;
+    errdefer _ = lib.pam_end(h, rc);
+
+    _ = lib.pam_set_item(h, PAM_TTY, tty_name);
+
+    var vt_buf: [24]u8 = undefined;
+    const vt_env = std.fmt.bufPrintSentinel(&vt_buf, "XDG_VTNR={d}", .{vt}, 0) catch "XDG_VTNR=1";
+    if (is_greeter) {
+        putEnvPairs(lib, h, &.{
+            "XDG_SESSION_TYPE=wayland",
+            "XDG_SESSION_CLASS=greeter",
+            "XDG_SEAT=seat0",
+            vt_env.ptr,
+        });
+    } else {
+        putEnvPairs(lib, h, &.{
+            "XDG_SESSION_TYPE=wayland",
+            "XDG_SESSION_CLASS=user",
+            "XDG_SEAT=seat0",
+            "XDG_CURRENT_DESKTOP=AZRNOS",
+            "XDG_SESSION_DESKTOP=AZRNOS",
+            vt_env.ptr,
+        });
+    }
+
+    var has_creds = false;
+    if (!is_greeter) {
+        rc = lib.pam_setcred(h, PAM_ESTABLISH_CRED);
+        if (rc != PAM_SUCCESS) return error.PamSetcredFailed;
+        has_creds = true;
     }
 
     rc = lib.pam_open_session(h, 0);
     if (rc != PAM_SUCCESS) {
-        _ = lib.pam_setcred(h, PAM_DELETE_CRED);
-        _ = lib.pam_end(h, rc);
-        return .{ .err = .{ .rc = rc, .message = localizePamError(rc) } };
+        if (has_creds) _ = lib.pam_setcred(h, PAM_DELETE_CRED);
+        return error.PamOpenSessionFailed;
     }
 
-    return .{ .ok = .{
+    return .{
         .lib = lib,
         .handle = h,
-        .has_creds = true,
+        .has_creds = has_creds,
         .session_open = true,
-    } };
+    };
 }
 
 test "pam: libpam.so.0 loads dynamically and resolves all symbols" {

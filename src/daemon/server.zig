@@ -71,8 +71,8 @@ pub const PamAuthContext = struct {
             std.crypto.secureZero(u8, password_buf);
             return .{ .err = "用户名无效" };
         };
-        return switch (pam.authenticateAndOpenUserSession(self.lib, self.service, uz.ptr, password_buf, self.tty_name, self.vt)) {
-            .ok => |sess| .{ .ok = sess },
+        return switch (pam.authenticateUser(self.lib, self.service, uz.ptr, password_buf, self.tty_name)) {
+            .ok => .{ .ok = null },
             .err => |e| .{ .err = e.message },
         };
     }

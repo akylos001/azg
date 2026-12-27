@@ -1,6 +1,7 @@
 //! Process and user session management for azgd (greeter & user Wayland sessions).
 const std = @import("std");
 const sys = @import("../sys.zig");
+const pam = @import("pam.zig");
 
 const Passwd = extern struct {
     pw_name: ?[*:0]u8,
@@ -29,11 +30,16 @@ extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_
 extern "c" fn _exit(status: c_int) noreturn;
 extern "c" fn waitpid(pid: std.posix.pid_t, status: ?*c_int, options: c_int) std.posix.pid_t;
 extern "c" fn kill(pid: std.posix.pid_t, sig: c_int) c_int;
+extern "c" fn getpid() std.posix.pid_t;
+extern "c" fn read(fd: c_int, buf: [*]u8, count: usize) isize;
+extern "c" fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
 
 const SIG_DFL: usize = 0;
 const SIGKILL: c_int = 9;
 const WNOHANG: c_int = 1;
 const O_RDWR: c_int = 2;
+const O_RDONLY: c_int = 0;
+const O_WRONLY: c_int = 1;
 const O_NOCTTY: c_int = 0o400;
 const TIOCSCTTY: c_ulong = 0x540E;
 
@@ -76,7 +82,8 @@ pub const SpawnOptions = struct {
     user: *const UserInfo,
     cmd: []const []const u8,
     extra_env: []const []const u8 = &.{},
-    pam_env: ?[*]?[*:0]u8 = null,
+    /// PAM service whose session stack registers the logind session (normally "azg").
+    pam_service: [*:0]const u8 = "azg",
     vt: u8 = 1,
     is_greeter: bool = false,
     socket_path: ?[]const u8 = null,
@@ -96,6 +103,58 @@ fn applyKv(gpa: std.mem.Allocator, kv: []const u8) void {
     const vz = gpa.dupeSentinel(u8, kv[eq + 1 ..], 0) catch return;
     defer gpa.free(vz);
     _ = setenv(kz.ptr, vz.ptr, 1);
+}
+
+
+fn childLog(comptime fmt: []const u8, args: anytype) void {
+    var buf: [512]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "azgd: " ++ fmt ++ "\n", args) catch return;
+    _ = write(2, line.ptr, line.len);
+}
+
+/// True if a cgroup v2 path places the process inside a systemd-logind session scope
+/// (e.g. "0::/user.slice/user-959.slice/session-1.scope").
+pub fn cgroupInLogindSession(cgroup_text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, cgroup_text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "0::")) continue;
+        var parts = std.mem.splitScalar(u8, line[3..], '/');
+        while (parts.next()) |part| {
+            if (std.mem.startsWith(u8, part, "session-") and std.mem.endsWith(u8, part, ".scope")) return true;
+        }
+    }
+    return false;
+}
+
+/// pam_systemd refuses to register a new session for a PID that already belongs to a
+/// logind session, and children inherit the daemon's cgroup. If this child is inside a
+/// logind session scope, move it to the root cgroup first so it can become the leader
+/// of its own session. Must run while still root.
+fn leaveInheritedLogindSession() void {
+    const fd = open("/proc/self/cgroup", O_RDONLY);
+    if (fd < 0) return;
+    var buf: [1024]u8 = undefined;
+    var len: usize = 0;
+    while (len < buf.len) {
+        const n = read(fd, buf[len..].ptr, buf.len - len);
+        if (n <= 0) break;
+        len += @intCast(n);
+    }
+    _ = sys.close(fd);
+    if (!cgroupInLogindSession(buf[0..len])) return;
+
+    const out = open("/sys/fs/cgroup/cgroup.procs", O_WRONLY);
+    if (out < 0) {
+        childLog("cannot open /sys/fs/cgroup/cgroup.procs to leave inherited logind session", .{});
+        return;
+    }
+    var pid_buf: [24]u8 = undefined;
+    if (std.fmt.bufPrint(&pid_buf, "{d}", .{getpid()})) |pid_text| {
+        if (write(out, pid_text.ptr, pid_text.len) < 0) {
+            childLog("failed to move session child out of inherited logind session cgroup", .{});
+        }
+    } else |_| {}
+    _ = sys.close(out);
 }
 
 /// Fork and exec a greeter or user session with dropped privileges and clean Wayland env.
@@ -143,6 +202,28 @@ pub fn spawn(gpa: std.mem.Allocator, opts: SpawnOptions) !std.posix.pid_t {
         }
     } else |_| {}
 
+    // Register this child (a fresh PID, not inside the greeter's logind session) with
+    // systemd-logind via PAM, while still root. The child becomes the session leader,
+    // so the session ends automatically when the compositor exits.
+    leaveInheritedLogindSession();
+    var pam_env: ?[*]?[*:0]u8 = null;
+    var tty_name_buf: [24]u8 = undefined;
+    const tty_name = std.fmt.bufPrintSentinel(&tty_name_buf, "tty{d}", .{opts.vt}, 0) catch "tty1";
+    if (pam.LibPam.open()) |lib_val| {
+        var lib = lib_val;
+        if (pam.openSessionHere(&lib, opts.pam_service, user_z.ptr, tty_name.ptr, opts.vt, opts.is_greeter)) |sess_val| {
+            const sess = sess_val;
+            pam_env = sess.getEnvList();
+            // Keep the PAM handle open: closing it would close the logind session.
+        } else |e| {
+            childLog("failed to open PAM session for '{s}': {t}", .{ opts.user.name, e });
+            _exit(126);
+        }
+    } else |e| {
+        childLog("failed to load libpam.so.0 in session child: {t}", .{e});
+        _exit(126);
+    }
+
     if (initgroups(user_z.ptr, opts.user.gid) != 0) _exit(126);
     if (setgid(opts.user.gid) != 0) _exit(126);
     if (setuid(opts.user.uid) != 0) _exit(126);
@@ -155,7 +236,7 @@ pub fn spawn(gpa: std.mem.Allocator, opts: SpawnOptions) !std.posix.pid_t {
     _ = clearenv();
 
     // First apply any PAM-provided environment (e.g. XDG_RUNTIME_DIR from pam_systemd).
-    if (opts.pam_env) |list| {
+    if (pam_env) |list| {
         var i: usize = 0;
         while (list[i]) |entry| : (i += 1) {
             applyKv(gpa, std.mem.span(entry));
@@ -229,4 +310,11 @@ pub fn terminateAndWait(pid: std.posix.pid_t, timeout_ms: u32) void {
     _ = kill(pid, SIGKILL);
     var status: c_int = 0;
     _ = waitpid(pid, &status, 0);
+}
+
+test "session: detect inherited logind session cgroup" {
+    try std.testing.expect(cgroupInLogindSession("0::/user.slice/user-959.slice/session-1.scope\n"));
+    try std.testing.expect(!cgroupInLogindSession("0::/system.slice/azg.service\n"));
+    try std.testing.expect(!cgroupInLogindSession("0::/\n"));
+    try std.testing.expect(!cgroupInLogindSession("0::/user.slice/user-1000.slice/session-1.scope.d\n"));
 }

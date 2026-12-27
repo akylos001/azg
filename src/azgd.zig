@@ -11,7 +11,7 @@ pub const pam = @import("daemon/pam.zig");
 pub const daemon_session = @import("daemon/session.zig");
 pub const server = @import("daemon/server.zig");
 
-pub const version = "0.3.0";
+pub const version = "0.3.1";
 
 const usage =
     \\AZGD - AZRNOS Login Daemon (native Zig PAM session manager)
@@ -165,39 +165,28 @@ pub fn main(init: std.process.Init) !void {
     logMsg("starting AZRNOS login daemon v{s} on {s} (socket {s})", .{ version, tty_name, cfg.socket_path });
 
     while (!stop_requested.load(.seq_cst)) {
-        // 1. Open greeter PAM session so systemd-logind grants DRM/input on the VT.
-        var greeter_pam = pam.openGreeterSession(&libpam, "azg", greeter_user_z.ptr, tty_name.ptr, cfg.vt) catch |e| {
-            logMsg("failed to open greeter PAM session: {t}; retrying in 2s", .{e});
-            sys.sleepMs(2000);
-            continue;
-        };
-
         // 2. Bind private IPC socket (0660, owned by greeter user).
         var srv = server.Server.bind(gpa, cfg.socket_path, greeter_u.uid, greeter_u.gid) catch |e| {
             logMsg("failed to bind {s}: {t}; retrying in 2s", .{ cfg.socket_path, e });
-            greeter_pam.close();
             sys.sleepMs(2000);
             continue;
         };
 
         // 3. Spawn greeter compositor + UI (e.g. azc --greeter --exec azg).
-        const greeter_pam_env = greeter_pam.getEnvList();
+        //    The greeter child opens its own PAM session, so it (not azgd) becomes the
+        //    leader of the greeter logind session and registers a fresh one on every respawn.
         const greeter_pid = daemon_session.spawn(gpa, .{
             .user = &greeter_u,
             .cmd = greeter_argv,
-            .pam_env = greeter_pam_env,
             .vt = cfg.vt,
             .is_greeter = true,
             .socket_path = cfg.socket_path,
         }) catch |e| {
-            if (greeter_pam_env) |l| pam.Session.freeEnvList(l);
             logMsg("failed to spawn greeter: {t}; retrying in 2s", .{e});
             srv.deinit();
-            greeter_pam.close();
             sys.sleepMs(2000);
             continue;
         };
-        if (greeter_pam_env) |l| pam.Session.freeEnvList(l);
         logMsg("spawned greeter pid={d} as {s}", .{ greeter_pid, cfg.greeter_user });
 
         // 4. Serve IPC until user authenticates and requests start_session, or greeter exits.
@@ -218,10 +207,10 @@ pub fn main(init: std.process.Init) !void {
             break :blk null;
         };
 
-        // 5. Cleanly tear down IPC socket, greeter process, and greeter PAM session.
+        // 5. Cleanly tear down IPC socket and greeter process (its PAM/logind session
+        //    ends when the greeter child exits and releases DRM master).
         srv.deinit();
         daemon_session.terminateAndWait(greeter_pid, 3000);
-        greeter_pam.close();
 
         // 6. Launch authenticated user session if requested.
         if (start_req) |req_val| {
@@ -239,14 +228,10 @@ pub fn main(init: std.process.Init) !void {
             const env_slices = try req.envSlices(gpa);
             defer gpa.free(env_slices);
 
-            const user_pam_env = if (req.pam_session) |*ps| ps.getEnvList() else null;
-            defer if (user_pam_env) |l| pam.Session.freeEnvList(l);
-
             const user_pid = daemon_session.spawn(gpa, .{
                 .user = &target_user,
                 .cmd = cmd_slices,
                 .extra_env = env_slices,
-                .pam_env = user_pam_env,
                 .vt = cfg.vt,
                 .is_greeter = false,
             }) catch |e| {

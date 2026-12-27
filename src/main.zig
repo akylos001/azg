@@ -15,7 +15,7 @@ pub const canvas = @import("ui/canvas.zig");
 pub const wl = @import("ui/wl.zig");
 pub const app = @import("ui/app.zig");
 
-pub const version = "0.3.0";
+pub const version = "0.3.1";
 const help_text =
     \\AZG - AZRNOS Greeter - low-privilege Wayland login client for azgd
     \\

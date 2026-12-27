@@ -1,6 +1,6 @@
 # Maintainer: Akylos
 pkgname=azg
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="AZRNOS Greeter & Native Login Daemon (azg + azgd)"
 arch=('x86_64' 'aarch64')

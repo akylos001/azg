@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-12-27
+
+### Fixed
+- 修复登录成功后黑屏并退回登录界面的问题：`azgd` 之前在守护进程自身进程里打开 greeter 的 PAM 会话，导致 `azgd` 成为 greeter 的 systemd-logind 会话领导者；随后在同一进程里为登录用户打开 PAM 会话时，`pam_systemd` 因调用进程已属于一个 logind 会话而拒绝注册新会话（该模块为 optional，PAM 仍返回成功），用户会话拿不到 `XDG_SESSION_ID` 与 seat 权限，`azc` 报 `drm: cannot open a seat via libseat.` 后立即退出，Niri 会话也同样因缺少用户运行时目录而退出。
+- 现在 greeter 与用户的 PAM 会话都改由各自 fork 出的子进程在降权前打开，子进程成为自己的 logind 会话领导者；若子进程继承了某个 logind 会话的 cgroup，会先移出到根 cgroup 再注册。守护进程只负责认证（auth + account），不再自己持有 PAM 会话。
+- 版本号更新为 0.3.1。
+
 ## 0.3.0 — 2026-12-26
 
 - 自研原生 Zig 登录守护进程 `azgd`，彻底移除对第三方 `greetd` 的依赖。
