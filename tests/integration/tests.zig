@@ -1,4 +1,4 @@
-//! L2 integration tests against a real mock greetd Unix socket server.
+//! L2 integration tests against a real mock azgd Unix socket server.
 const std = @import("std");
 const azg = @import("azg");
 

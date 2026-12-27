@@ -1,5 +1,6 @@
-//! Simple key = value configuration for AZG.
+//! Simple key = value configuration for AZG and AZGD.
 const std = @import("std");
+const protocol = @import("../ipc/protocol.zig");
 
 pub const default_paths = [_][]const u8{ "/etc/azg/azg.conf", "/etc/azg/config" };
 
@@ -16,8 +17,13 @@ pub const Config = struct {
     /// Base backoff after a failed login, milliseconds (doubles per failure).
     backoff_base_ms: u32 = 1000,
     backoff_max_ms: u32 = 30000,
-    /// UI language: "en" or "zh".
+    /// UI language: "zh" (Simplified Chinese) or "en".
     language: []u8,
+    /// Daemon (azgd) settings.
+    greeter_user: []u8,
+    greeter_command: []u8,
+    vt: u8 = 1,
+    socket_path: []u8,
     loaded_from: ?[]u8 = null,
 
     pub fn defaults(gpa: std.mem.Allocator) !Config {
@@ -38,6 +44,13 @@ pub const Config = struct {
         c.backoff_base_ms = 1000;
         c.backoff_max_ms = 30000;
         c.language = try gpa.dupe(u8, "zh");
+        errdefer gpa.free(c.language);
+        c.greeter_user = try gpa.dupe(u8, "greeter");
+        errdefer gpa.free(c.greeter_user);
+        c.greeter_command = try gpa.dupe(u8, "azc --greeter --exec azg");
+        errdefer gpa.free(c.greeter_command);
+        c.vt = 1;
+        c.socket_path = try gpa.dupe(u8, protocol.default_socket_path);
         c.loaded_from = null;
         return c;
     }
@@ -49,6 +62,9 @@ pub const Config = struct {
         gpa.free(self.azrnos_session_exec);
         gpa.free(self.default_user);
         gpa.free(self.language);
+        gpa.free(self.greeter_user);
+        gpa.free(self.greeter_command);
+        gpa.free(self.socket_path);
         if (self.loaded_from) |p| gpa.free(p);
         self.* = undefined;
     }
@@ -102,6 +118,19 @@ pub const Config = struct {
             } else if (std.mem.eql(u8, key, "language")) {
                 if (!std.mem.eql(u8, value, "en") and !std.mem.eql(u8, value, "zh")) return error.InvalidConfigValue;
                 try setStr(gpa, &self.language, value);
+            } else if (std.mem.eql(u8, key, "greeter_user")) {
+                if (value.len == 0 or value.len > 32) return error.InvalidConfigValue;
+                try setStr(gpa, &self.greeter_user, value);
+            } else if (std.mem.eql(u8, key, "greeter_command")) {
+                if (value.len == 0) return error.InvalidConfigValue;
+                try setStr(gpa, &self.greeter_command, value);
+            } else if (std.mem.eql(u8, key, "vt")) {
+                const v = std.fmt.parseInt(u8, value, 10) catch return error.InvalidConfigValue;
+                if (v < 1 or v > 12) return error.InvalidConfigValue;
+                self.vt = v;
+            } else if (std.mem.eql(u8, key, "socket_path")) {
+                if (!std.fs.path.isAbsolute(value)) return error.InvalidConfigValue;
+                try setStr(gpa, &self.socket_path, value);
             } else return error.UnknownConfigKey;
         }
     }
@@ -138,12 +167,21 @@ test "config parsing" {
         \\azrnos_session_exec = "azc --session --debug"
         \\language=zh
         \\min_uid = 500
+        \\greeter_user = azg
+        \\greeter_command = "azc --greeter --exec azg"
+        \\vt = 2
+        \\socket_path = /run/azgd/custom.sock
     );
     try std.testing.expect(!cfg.include_azrnos_session);
     try std.testing.expectEqualStrings("azc --session --debug", cfg.azrnos_session_exec);
     try std.testing.expectEqualStrings("zh", cfg.language);
     try std.testing.expectEqual(@as(u32, 500), cfg.min_uid);
+    try std.testing.expectEqualStrings("azg", cfg.greeter_user);
+    try std.testing.expectEqual(@as(u8, 2), cfg.vt);
+    try std.testing.expectEqualStrings("/run/azgd/custom.sock", cfg.socket_path);
     try std.testing.expectError(error.UnknownConfigKey, cfg.apply(gpa, "password = hunter2\n"));
     try std.testing.expectError(error.InvalidConfigValue, cfg.apply(gpa, "language = fr\n"));
+    try std.testing.expectError(error.InvalidConfigValue, cfg.apply(gpa, "vt = 0\n"));
+    try std.testing.expectError(error.InvalidConfigValue, cfg.apply(gpa, "socket_path = relative.sock\n"));
     try std.testing.expectError(error.InvalidConfigLine, cfg.apply(gpa, "nonsense\n"));
 }

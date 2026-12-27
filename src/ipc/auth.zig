@@ -1,4 +1,4 @@
-//! Login flow state machine on top of the greetd client, with failure backoff.
+//! Login flow state machine on top of the azgd client, with failure backoff.
 const std = @import("std");
 const sys = @import("../sys.zig");
 const client_mod = @import("client.zig");
@@ -41,7 +41,7 @@ pub const Backoff = struct {
 
 pub const State = enum {
     idle,
-    /// greetd asked a question; waiting for user input.
+    /// azgd asked a question; waiting for user input.
     prompt,
     /// authenticated, ready to start the session
     authenticated,
@@ -85,7 +85,7 @@ pub const AuthFlow = struct {
         return self.gpa.dupe(u8, s);
     }
 
-    /// Handle a response from greetd, automatically acknowledging info/error messages.
+    /// Handle a response from azgd, automatically acknowledging info/error messages.
     fn advance(self: *AuthFlow, first: protocol.Response) anyerror!Outcome {
         var resp = first;
         while (true) {

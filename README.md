@@ -1,8 +1,8 @@
 # AZG
 
-AZG is the greetd login greeter for AZRNOS Desktop.
+AZG is the standalone Wayland login greeter and native Zig PAM daemon (`azgd`) for AZRNOS Desktop.
 
-AZG 是 AZRNOS Desktop 的 greetd 登录界面。
+AZG 是 AZRNOS Desktop 的独立 Wayland 登录界面与原生 Zig PAM 登录守护进程（`azgd`）。
 
 ## Build
 

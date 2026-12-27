@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-12-26
+
+- 自研原生 Zig 登录守护进程 `azgd`，彻底移除对第三方 `greetd` 的依赖。
+- 新增 `src/daemon/`（动态加载 `libpam.so.0` 完成 PAM 认证与 `systemd-logind` 会话注册、密码缓冲区立即 `secureZero`、Unix 套接字 `/run/azgd/auth.sock` 0660 权限隔离、`SIGTERM`/`SIGINT` 优雅退出）。
+- `src/greetd/` 迁移为 `src/ipc/`，环境变量与测试参数统一为 `AZGD_SOCK` 与 `--mock`。
+- 新增 `packaging/azg.service`、`packaging/pam.d/azg`，更新 `packaging/azg.conf.example` 与 Arch `PKGBUILD`（无 `greetd` 依赖）。
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed

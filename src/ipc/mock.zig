@@ -1,5 +1,5 @@
-//! In-process mock greetd server speaking the greetd IPC protocol, used by
-//! --mock-greetd and the integration tests.
+//! In-process mock azgd server speaking the azgd IPC protocol, used by
+//! --mock-azgd and the integration tests.
 const std = @import("std");
 const sys = @import("../sys.zig");
 const protocol = @import("protocol.zig");

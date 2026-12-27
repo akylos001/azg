@@ -1,4 +1,4 @@
-# AZG configuration example -> /etc/azg/azg.conf
+# AZG + AZGD configuration -> /etc/azg/azg.conf
 passwd_path = /etc/passwd
 sessions_dirs = /usr/local/share/wayland-sessions:/usr/share/wayland-sessions
 include_azrnos_session = true
@@ -10,3 +10,9 @@ use_layer_shell = true
 backoff_base_ms = 1000
 backoff_max_ms = 30000
 language = zh
+
+# azgd daemon settings
+greeter_user = greeter
+greeter_command = azc --greeter --exec azg
+vt = 1
+socket_path = /run/azgd/auth.sock

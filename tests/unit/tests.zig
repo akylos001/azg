@@ -8,7 +8,7 @@ test "unit: discover users from a passwd file on disk" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "passwd", .data = "root:x:0:0:root:/root:/bin/bash\n" ++
-        "greeter:x:963:963::/var/lib/greetd:/usr/sbin/nologin\n" ++
+        "greeter:x:963:963::/var/lib/azg:/usr/sbin/nologin\n" ++
         "zoe:x:1002:1002:Zoe:/home/zoe:/bin/zsh\n" ++
         "akylos:x:1000:1000:Akylos:/home/akylos:/bin/bash\n" ++
         "svc:x:1001:1001::/srv:/bin/false\n" });

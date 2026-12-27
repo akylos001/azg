@@ -27,7 +27,7 @@ test "security: password is limited to buffer size" {
     try std.testing.expectEqual(azg.secret.max_len, s.len);
 }
 
-test "security: malicious usernames are rejected before reaching greetd" {
+test "security: malicious usernames are rejected before reaching azgd" {
     const bad = [_][]const u8{
         "root; reboot",
         "$(reboot)",
@@ -60,7 +60,7 @@ test "security: invalid session commands are rejected" {
     try std.testing.expectError(error.InvalidCommand, c.startSession(&.{"azc"}, &.{"NOEQUALS"}));
 }
 
-test "security: malformed greetd responses are rejected" {
+test "security: malformed azgd responses are rejected" {
     const gpa = std.testing.allocator;
     const bad = [_][]const u8{
         "",

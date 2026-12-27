@@ -1,23 +1,23 @@
-//! AZG - AZRNOS Greeter. Low-privilege Wayland login client for greetd.
+//! AZG - AZRNOS Greeter. Low-privilege Wayland login client for azgd.
 const std = @import("std");
 
 pub const sys = @import("sys.zig");
 pub const user = @import("user/user.zig");
 pub const session = @import("session/session.zig");
 pub const config = @import("config/config.zig");
-pub const protocol = @import("greetd/protocol.zig");
-pub const secret = @import("greetd/secret.zig");
-pub const client = @import("greetd/client.zig");
-pub const auth = @import("greetd/auth.zig");
-pub const mock = @import("greetd/mock.zig");
+pub const protocol = @import("ipc/protocol.zig");
+pub const secret = @import("ipc/secret.zig");
+pub const client = @import("ipc/client.zig");
+pub const auth = @import("ipc/auth.zig");
+pub const mock = @import("ipc/mock.zig");
 pub const power = @import("power/power.zig");
 pub const canvas = @import("ui/canvas.zig");
 pub const wl = @import("ui/wl.zig");
 pub const app = @import("ui/app.zig");
 
-pub const version = "0.2.1";
+pub const version = "0.3.0";
 const help_text =
-    \\AZG - AZRNOS Greeter - low-privilege Wayland login client for greetd
+    \\AZG - AZRNOS Greeter - low-privilege Wayland login client for azgd
     \\
     \\Usage: azg [OPTIONS]
     \\
@@ -25,13 +25,13 @@ const help_text =
     \\  -h, --help            Show this help
     \\  -V, --version         Show version
     \\  -c, --config <path>   Use configuration file <path>
-    \\      --check           Check users, sessions, config and greetd socket; no display needed
-    \\      --mock-greetd     Testing: talk to a built-in mock greetd (password: azrnos)
-    \\                        unless GREETD_SOCK is already set
+    \\      --check           Check users, sessions, config and azgd socket; no display needed
+    \\      --mock            Testing: talk to a built-in mock azgd (password: azrnos)
+    \\                        unless AZGD_SOCK is already set
     \\      --exit-after <s>  Exit the UI after <s> seconds (testing)
     \\
     \\Environment:
-    \\  GREETD_SOCK           greetd IPC socket (set by greetd)
+    \\  AZGD_SOCK             azgd IPC socket (set by azgd, default /run/azgd/auth.sock)
     \\  WAYLAND_DISPLAY       Wayland compositor socket
     \\  AZG_EXIT_AFTER        Same as --exit-after
     \\
@@ -87,7 +87,7 @@ pub fn main(init: std.process.Init) !void {
             config_path = a["--config=".len..];
         } else if (std.mem.eql(u8, a, "--check")) {
             do_check = true;
-        } else if (std.mem.eql(u8, a, "--mock-greetd")) {
+        } else if (std.mem.eql(u8, a, "--mock")) {
             mock_mode = true;
         } else if (std.mem.eql(u8, a, "--exit-after")) {
             if (i + 1 >= args.len) std.process.exit(2);
@@ -120,15 +120,15 @@ pub fn main(init: std.process.Init) !void {
     const sessions = try session.discover(gpa, io, cfg.sessions_dirs, cfg.include_azrnos_session, cfg.azrnos_session_name, cfg.azrnos_session_exec);
     defer session.freeSessions(gpa, sessions);
 
-    var greetd_sock: ?[]const u8 = init.environ_map.get("GREETD_SOCK");
+    var azgd_sock: ?[]const u8 = init.environ_map.get("AZGD_SOCK");
     var mock_server: ?*mock.MockServer = null;
     defer if (mock_server) |m| m.deinit();
     var mock_path_buf: [108]u8 = undefined;
-    if (mock_mode and greetd_sock == null) {
-        const p = try std.fmt.bufPrint(&mock_path_buf, "/tmp/azg-mock-greetd-{d}.sock", .{sys.getuid()});
+    if (mock_mode and azgd_sock == null) {
+        const p = try std.fmt.bufPrint(&mock_path_buf, "/tmp/azg-mock-{d}.sock", .{sys.getuid()});
         mock_path_buf[p.len] = 0;
         mock_server = try mock.MockServer.start(gpa, p, "azrnos");
-        greetd_sock = p;
+        azgd_sock = p;
     }
 
     if (do_check) {
@@ -145,13 +145,13 @@ pub fn main(init: std.process.Init) !void {
             out.print("    - {s}: {s}{s}\n", .{ s.name, cmd, if (s.builtin) " [built-in]" else "" });
         }
         if (sessions.len == 0) problems += 1;
-        switch (socketStatus(greetd_sock)) {
-            .unset => out.print("  greetd socket: GREETD_SOCK not set (normal outside greetd)\n", .{}),
+        switch (socketStatus(azgd_sock)) {
+            .unset => out.print("  azgd socket: AZGD_SOCK not set (normal outside azgd)\n", .{}),
             .missing => {
-                out.print("  greetd socket: {s} NOT reachable\n", .{greetd_sock.?});
+                out.print("  azgd socket: {s} NOT reachable\n", .{azgd_sock.?});
                 problems += 1;
             },
-            .ok => out.print("  greetd socket: {s} reachable\n", .{greetd_sock.?}),
+            .ok => out.print("  azgd socket: {s} reachable\n", .{azgd_sock.?}),
         }
         out.print("  system D-Bus:  {s}\n", .{if (power.logindAvailable()) "reachable (logind power actions possible)" else "not reachable (power buttons will report an error)"});
         out.print("  process uid:   {d}{s}\n", .{ sys.geteuid(), if (sys.geteuid() == 0) " (root: AZG should run as the unprivileged greeter user)" else "" });
@@ -165,18 +165,18 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (sys.geteuid() == 0) {
-        err_out.print("azg: refusing to run the login UI as root; configure greetd to run AZG as the 'greeter' user\n", .{});
+        err_out.print("azg: refusing to run the login UI as root; run AZG through azgd as the unprivileged 'greeter' user\n", .{});
         std.process.exit(1);
     }
-    if (greetd_sock == null) {
-        err_out.print("azg: warning: GREETD_SOCK is not set; login will fail (use --mock-greetd for testing)\n", .{});
+    if (azgd_sock == null) {
+        err_out.print("azg: warning: AZGD_SOCK is not set; login will fail (use --mock for testing)\n", .{});
     }
     if (mock_server != null) {
-        err_out.print("azg: mock greetd active; the mock password is 'azrnos'\n", .{});
+        err_out.print("azg: mock azgd active; the mock password is 'azrnos'\n", .{});
     }
 
     const code = app.run(gpa, users, sessions, cfg.default_user, .{
-        .socket_path = greetd_sock,
+        .socket_path = azgd_sock,
         .prefer_layer_shell = cfg.use_layer_shell,
         .language_zh = std.mem.eql(u8, cfg.language, "zh"),
         .exit_after_ms = exit_after * 1000,

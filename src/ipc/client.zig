@@ -1,4 +1,4 @@
-//! greetd Unix socket IPC client.
+//! azgd Unix socket IPC client.
 const std = @import("std");
 const sys = @import("../sys.zig");
 const protocol = @import("protocol.zig");
@@ -19,7 +19,7 @@ pub const ClientError = error{
     OutOfMemory,
 };
 
-/// Session commands are passed as argv to greetd (never through a shell), but we
+/// Session commands are passed as argv to azgd (never through a shell), but we
 /// still reject control characters and empty programs.
 pub fn validateCommand(cmd: []const []const u8) bool {
     if (cmd.len == 0 or cmd[0].len == 0) return false;
@@ -33,7 +33,7 @@ pub fn validateCommand(cmd: []const []const u8) bool {
 pub const Client = struct {
     gpa: std.mem.Allocator,
     fd: sys.fd_t = -1,
-    /// True while greetd holds a session created by us that has not been started/cancelled.
+    /// True while azgd holds a session created by us that has not been started/cancelled.
     session_active: bool = false,
 
     pub fn init(gpa: std.mem.Allocator) Client {
@@ -74,7 +74,7 @@ pub const Client = struct {
         if (!user.isValidUsername(username)) return error.InvalidUsername;
         const frame = try protocol.encodeCreateSession(self.gpa, username);
         const resp = try self.transact(frame, false);
-        // greetd keeps the session open unless it answered with an error.
+        // azgd keeps the session open unless it answered with an error.
         self.session_active = resp.kind != .err;
         return resp;
     }

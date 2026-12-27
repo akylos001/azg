@@ -1,16 +1,12 @@
 # Maintainer: Akylos
 pkgname=azg
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
-pkgdesc="AZRNOS Greeter - low-privilege Wayland login client for greetd"
+pkgdesc="AZRNOS Greeter & Native Login Daemon (azg + azgd)"
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('wayland' 'libxkbcommon' 'freetype2' 'fontconfig' 'dbus' 'greetd')
-optdepends=('cage: kiosk compositor for running the greeter'
-            'weston: reference compositor for running the greeter')
+depends=('wayland' 'libxkbcommon' 'freetype2' 'harfbuzz' 'fontconfig' 'dbus' 'pam' 'systemd-libs' 'azc')
 makedepends=('zig>=0.17.1' 'wayland-protocols')
-# Build from a local checkout: place this PKGBUILD in packaging/arch of the azg repo.
-# For a release tarball, set source=("azg-$pkgver.tar.gz") accordingly.
 _repo_root="$startdir/../.."
 
 build() {
@@ -28,6 +24,10 @@ check() {
 package() {
     cd "$_repo_root"
     install -Dm755 "$srcdir/install/bin/azg" "$pkgdir/usr/bin/azg"
+    install -Dm755 "$srcdir/install/bin/azgd" "$pkgdir/usr/bin/azgd"
+    install -Dm644 packaging/azg.service "$pkgdir/usr/lib/systemd/system/azg.service"
+    sed -i 's|/usr/local/bin/azgd|/usr/bin/azgd|g' "$pkgdir/usr/lib/systemd/system/azg.service"
+    install -Dm644 packaging/pam.d/azg "$pkgdir/etc/pam.d/azg"
     install -Dm644 packaging/azg.conf.example "$pkgdir/etc/azg/azg.conf"
     install -Dm644 README.md "$pkgdir/usr/share/doc/azg/README.md"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/azg/LICENSE"

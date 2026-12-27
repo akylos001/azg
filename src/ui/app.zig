@@ -6,8 +6,8 @@ const canvas_mod = @import("canvas.zig");
 const wl = @import("wl.zig");
 const users_mod = @import("../user/user.zig");
 const sessions_mod = @import("../session/session.zig");
-const client_mod = @import("../greetd/client.zig");
-const auth_mod = @import("../greetd/auth.zig");
+const client_mod = @import("../ipc/client.zig");
+const auth_mod = @import("../ipc/auth.zig");
 const power = @import("../power/power.zig");
 
 const Canvas = canvas_mod.Canvas;
@@ -100,11 +100,11 @@ pub const App = struct {
     fn ensureConnected(self: *App) bool {
         if (self.client.isConnected()) return true;
         const path = self.socket_path orelse {
-            self.setBanner(.error_, "greetd 套接字不可用（未设置 GREETD_SOCK）");
+            self.setBanner(.error_, "登录服务不可用（未设置 AZGD_SOCK）");
             return false;
         };
         self.client.connect(path) catch {
-            self.setBanner(.error_, "无法连接到 greetd");
+            self.setBanner(.error_, "无法连接到 azgd 登录服务");
             return false;
         };
         return true;
@@ -570,7 +570,7 @@ pub const App = struct {
     }
 };
 
-/// Maps common English PAM / greetd messages to Simplified Chinese. Messages
+/// Maps common English PAM / azgd messages to Simplified Chinese. Messages
 /// that are already Chinese (or unknown) are returned unchanged.
 pub fn localizePam(msg: []const u8) []const u8 {
     const t = std.mem.trim(u8, msg, " \t\r\n:：");
@@ -658,7 +658,7 @@ pub fn run(gpa: std.mem.Allocator, users: []users_mod.User, sessions: []sessions
     defer app.font.deinit();
     app.flow = auth_mod.AuthFlow.init(gpa, &app.client);
     defer app.flow.deinit();
-    // Cancel any open greetd session and wipe secrets on every exit path.
+    // Cancel any open azgd session and wipe secrets on every exit path.
     defer {
         app.flow.cancel();
         app.client.close();
